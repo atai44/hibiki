@@ -170,8 +170,8 @@
     catch (e) { S.rec = null; return showError(`Audio could not start: ${e.message}`); }
     renderRec('Waiting for microphone permission…'); updateButtons();
     try {
-      // No automatic gain: during the silent countdown it raises the gain, so the first syllable comes in loud and noisy.
-      rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: true, autoGainControl: false}});
+      // Raw microphone signal: no echo cancellation, noise suppression or automatic gain.
+      rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
       await rec.ctx.audioWorklet.addModule('recorder-worklet.js');
       await rec.ctx.resume();
     } catch (e) { release(rec); if (S.rec === rec) S.rec = null; return showError(micError(e)); }
