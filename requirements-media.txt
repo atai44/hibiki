@@ -1,0 +1,4 @@
+# FFmpeg binary fallback for Linux/macOS/Windows and the YouTube extractor.
+imageio-ffmpeg>=0.6,<1
+yt-dlp[default]>=2025.11.12
+# Optional Japanese transcription: python -m pip install faster-whisper

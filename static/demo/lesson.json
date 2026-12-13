@@ -1,0 +1,54 @@
+{
+  "title": "At the coffee shop",
+  "voice": "Mei · Japanese TTS",
+  "chunks": [
+    {
+      "text": "ホットコーヒーを一つください。",
+      "kana": "ほっとこーひーをひとつください。",
+      "romaji": "Hotto kōhī o hitotsu kudasai.",
+      "translation": "One hot coffee, please.",
+      "start": 0.0,
+      "end": 2.023416666666667
+    },
+    {
+      "text": "店内でお願いします。",
+      "kana": "てんないでおねがいします。",
+      "romaji": "Tennai de onegai shimasu.",
+      "translation": "For here, please.",
+      "start": 2.35675,
+      "end": 3.863375
+    },
+    {
+      "text": "おすすめは何ですか。",
+      "kana": "おすすめはなんですか。",
+      "romaji": "Osusume wa nan desu ka.",
+      "translation": "What do you recommend?",
+      "start": 4.1967083333333335,
+      "end": 5.647125
+    },
+    {
+      "text": "ミルクを入れてください。",
+      "kana": "みるくをいれてください。",
+      "romaji": "Miruku o irete kudasai.",
+      "translation": "Please add milk.",
+      "start": 5.980458333333333,
+      "end": 7.501041666666667
+    },
+    {
+      "text": "カードで払えますか。",
+      "kana": "かーどではらえますか。",
+      "romaji": "Kādo de haraemasu ka.",
+      "translation": "Can I pay by card?",
+      "start": 7.834375,
+      "end": 9.239166666666666
+    },
+    {
+      "text": "ごちそうさまでした。",
+      "kana": "ごちそうさまでした。",
+      "romaji": "Gochisōsama deshita.",
+      "translation": "Thank you for the meal.",
+      "start": 9.5725,
+      "end": 10.942
+    }
+  ]
+}
