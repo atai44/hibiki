@@ -2,6 +2,7 @@
    MouthGuide (mouth.js), Whisper in asr-worker.js, microphone capture in recorder-worklet.js. */
 (() => {
   'use strict';
+  const V = new URL(document.currentScript.src).search;   // ?v=<commit>, so files from one deploy load together
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`; };
@@ -195,7 +196,7 @@
     try {
       // Raw microphone signal: no echo cancellation, noise suppression or automatic gain.
       rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
-      workletReady ||= ctx.audioWorklet.addModule('recorder-worklet.js').catch(e => { workletReady = null; throw e; });
+      workletReady ||= ctx.audioWorklet.addModule(`recorder-worklet.js${V}`).catch(e => { workletReady = null; throw e; });
       await workletReady;
       await ctx.resume();
     } catch (e) { release(rec); if (S.rec === rec) S.rec = null; return showError(micError(e)); }
@@ -516,7 +517,7 @@
   let asrWorker = null, asrJob = 0, skipAsr = null;
   function transcribe(windows, onStatus) {
     const job = ++asrJob;
-    asrWorker ||= new Worker('asr-worker.js', {type: 'module'});
+    asrWorker ||= new Worker(`asr-worker.js${V}`, {type: 'module'});
     return new Promise((resolve, reject) => {
       const files = new Map();
       skipAsr = () => { asrWorker.terminate(); asrWorker = null; resolve(null); };
