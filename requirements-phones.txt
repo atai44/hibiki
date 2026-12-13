@@ -1,7 +1,0 @@
-# Optional CPU recognizer; install CPU PyTorch first per PHONES.md.
-torch>=2.3,<3
-transformers==4.46.3
-safetensors>=0.4.1,<1
-numpy>=1.24,<3
-scipy>=1.11,<2
-soundfile>=0.12,<1

@@ -1,5 +1,0 @@
-# FFmpeg binary fallback for Linux/macOS/Windows and the YouTube extractor.
-imageio-ffmpeg>=0.6,<1
-yt-dlp[default]>=2025.11.12
-# Japanese transcripts with word timing (karaoke). Model weights download on first import.
-faster-whisper>=1.1,<2

@@ -1,4 +1,5 @@
-/* Hibiki controller. Uses AudioLab (browser-audio.js) and MouthGuide (mouth.js). */
+/* Hibiki controller. Everything runs in the browser: AudioLab (audio.js), Analysis (analysis.js),
+   MouthGuide (mouth.js), Whisper in asr-worker.js, microphone capture in recorder-worklet.js. */
 (() => {
   'use strict';
   const $ = s => document.querySelector(s);
@@ -8,20 +9,13 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const MAX_TAKE = 30, COUNTDOWN = 3, PRE_ROLL = .3, MAX_IMPORT_BYTES = 100 * 1024 ** 2, MAX_IMPORT_SECONDS = 600;
 
-  const S = {caps: null, source: null, index: 0, tab: 'pitch', scale: 'hz', mouth: null, refCache: new Map(),
+  const S = {source: null, index: 0, tab: 'pitch', scale: 'hz', mouth: null, refCache: new Map(),
     rec: null, draft: null, takeCount: new Map(), db: null, dbError: null, view: 'studio'};
 
   let toastTimer;
   function toast(msg, ms = 6000) {
     const el = $('#toast'); el.textContent = msg; el.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, ms);
-  }
-  async function api(path, opts = {}) {
-    let res;
-    try { res = await fetch(path, opts); } catch { throw new Error('The local Hibiki server is not reachable. Is server.py still running?'); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(data.error || `Server error ${res.status}`), {status: res.status});
-    return data;
   }
   const mode = () => document.querySelector('input[name=mode]:checked').value;
 
@@ -68,7 +62,7 @@
     if (!src.buffer) {
       try { src.buffer = await AudioLab.decode(src.blob); } catch (e) { toast(`Could not decode this audio: ${e.message}`); }
     }
-    const how = src.segmenter === 'whisper' ? 'transcribed with Whisper' : 'split at pauses, no transcript';
+    const how = src.segmenter && src.segmenter !== 'pauses' ? `transcribed with ${src.segmenter}` : 'split at pauses, no transcript';
     $('#sourceTitle').textContent = src.title;
     $('#sourceMeta').textContent = `${src.chunks.length} phrases · ${fmt(src.duration)} · ${how}`;
     $('#importBox').hidden = true; $('#practice').hidden = false;
@@ -94,7 +88,7 @@
     const c = chunk(), el = $('#phrase');
     if (c.words?.length) el.innerHTML = c.words.map(w => `<span class="w" data-s="${w.start}">${esc(w.text)}</span>`).join('');
     else if (c.text) el.innerHTML = `<span>${esc(c.text)}</span>`;
-    else el.innerHTML = '<span class="sub">No transcript for this phrase. Install faster-whisper to get one (see README).</span>';
+    else el.innerHTML = '<span class="sub">No transcript for this phrase.</span>';
     el.lang = c.text ? 'ja' : 'en';
     karaoke(null);
   }
@@ -154,7 +148,7 @@
   // Raw samples are captured with an AudioWorklet and saved as WAV. This avoids
   // MediaRecorder codecs, which can produce garbled or empty clips in some browsers.
   function micError(e) {
-    if (!window.isSecureContext) return 'Recording needs http://localhost (not an IP address or file://).';
+    if (!window.isSecureContext) return 'Recording needs a secure (https) page.';
     switch (e?.name) {
       case 'NotAllowedError': case 'SecurityError':
         return 'Microphone access was blocked. Allow it in the browser’s site settings (and on a Mac, System Settings → Privacy & Security → Microphone), then try again.';
@@ -178,7 +172,7 @@
     try {
       // No automatic gain: during the silent countdown it raises the gain, so the first syllable comes in loud and noisy.
       rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: true, autoGainControl: false}});
-      await rec.ctx.audioWorklet.addModule('/static/recorder-worklet.js');
+      await rec.ctx.audioWorklet.addModule('recorder-worklet.js');
       await rec.ctx.resume();
     } catch (e) { release(rec); if (S.rec === rec) S.rec = null; return showError(micError(e)); }
     if (S.rec !== rec) return release(rec);
@@ -270,26 +264,14 @@
     x.duration = x.buffer.duration;
     let peak = 0; const ch = x.buffer.getChannelData(0); for (let i = 0; i < ch.length; i += 2) peak = Math.max(peak, Math.abs(ch[i]));
     x.quiet = peak < .02; if (peak === 0) x.silent = true;
-    if (saved?.analysis) Object.assign(x, {take: saved.analysis, ref: saved.refAnalysis, feedback: saved.feedback, phones: saved.phones, engine: saved.engine, status: 'ready'});
+    if (saved?.analysis) Object.assign(x, {take: saved.analysis, ref: saved.refAnalysis, feedback: saved.feedback, status: 'ready'});
     else await analyze(x);
     if (S.draft === x) { renderDraft(); renderLab(); }
   }
   async function analyze(x) {
-    const c = S.source.chunks[x.chunkIndex];
     if (!S.source.buffer) { x.status = 'error'; x.error = 'The reference audio could not be decoded, so the take can’t be compared.'; return; }
-    if (S.caps?.analysis?.available) {
-      try {
-        const form = new FormData();
-        form.append('take', AudioLab.wav(x.buffer), 'take.wav');
-        form.append('reference', AudioLab.wav(S.source.buffer, c.start, c.end), 'reference.wav');
-        const r = await api('/api/feedback', {method: 'POST', body: form});
-        Object.assign(x, {take: r.take, ref: r.reference, feedback: r.feedback, phones: r.phones, engine: 'server', status: 'ready'});
-        S.refCache.set(x.chunkIndex, {analysis: r.reference, engine: 'server'});
-        return;
-      } catch (e) { x.fallback = `Server analysis failed (${e.message}); using browser analysis.`; }
-    }
-    const ref = AudioLab.analyze(S.source.buffer, c.start, c.end), take = AudioLab.analyze(x.buffer);
-    Object.assign(x, {ref, take, feedback: AudioLab.compare(ref, take).feedback, phones: null, engine: 'browser', status: 'ready'});
+    const [ref, take] = await Promise.all([refAnalysis(x.chunkIndex), Analysis.analyze(x.buffer)]);
+    Object.assign(x, {ref, take, feedback: Analysis.compare(ref, take).feedback, status: 'ready'});
   }
   function renderDraft() {
     const x = S.draft, d = $('#draft');
@@ -297,9 +279,9 @@
     if (!x) { d.innerHTML = ''; return; }
     const title = x.saved ? 'Saved take' : `Take ${x.n}`;
     const info = [x.mode === 'along' ? 'shadow along' : 'solo', x.duration && `${x.duration.toFixed(1)} s`,
-      x.engine === 'server' ? 'analyzed on local server' : x.engine === 'browser' ? 'analyzed in browser' : null].filter(Boolean).join(' · ');
+      x.take?.model].filter(Boolean).join(' · ');
     if (x.status === 'error') { d.innerHTML = `<p><b>${title}</b></p><p class="warn">${esc(x.error)}</p><div class="row"><button data-act="retake">Retake</button></div>`; return; }
-    const warns = [x.silent ? SILENT_MIC : x.quiet ? 'Very little sound was recorded. Move closer to the microphone or raise the input level, then retake.' : null, x.fallback].filter(Boolean);
+    const warns = [x.silent ? SILENT_MIC : x.quiet ? 'Very little sound was recorded. Move closer to the microphone or raise the input level, then retake.' : null].filter(Boolean);
     d.innerHTML = `<div class="row"><b>${title}</b><span class="muted">${esc(info)}</span></div>
       ${warns.map(w => `<p class="warn">${esc(w)}</p>`).join('')}
       <div class="row"><button data-act="playtake">Play take</button>
@@ -313,7 +295,7 @@
     const c = S.source.chunks[x.chunkIndex];
     const rec = {id: `take-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, created: Date.now(), sourceKey: S.source.key,
       sourceTitle: S.source.title, chunkIndex: x.chunkIndex, text: c.text || `Phrase ${x.chunkIndex + 1}`, mode: x.mode,
-      blob: x.blob, duration: x.duration, analysis: x.take, refAnalysis: x.ref, feedback: x.feedback, phones: x.phones, engine: x.engine};
+      blob: x.blob, duration: x.duration, analysis: x.take, refAnalysis: x.ref, feedback: x.feedback};
     try {
       await saveSource(S.source);
       await store('takes', 'readwrite', os => os.put(rec));
@@ -331,33 +313,41 @@
   }
 
   // ---------- analysis views --------------------------------------------------
-  function refAnalysis() {
-    if (S.draft?.ref && S.draft.chunkIndex === S.index) return {analysis: S.draft.ref, engine: S.draft.engine};
-    let out = S.refCache.get(S.index);
-    if (!out && S.source?.buffer) { const c = chunk(); out = {analysis: AudioLab.analyze(S.source.buffer, c.start, c.end), engine: 'browser'}; S.refCache.set(S.index, out); }
-    return out;
+  // Reference analysis per phrase, computed once (promise cached).
+  function refAnalysis(i = S.index) {
+    if (!S.refCache.has(i)) {
+      const c = S.source.chunks[i];
+      S.refCache.set(i, Analysis.analyze(S.source.buffer, c.start, c.end));
+    }
+    return S.refCache.get(i);
   }
-  function renderLab() {
+  async function renderLab() {
     for (const t of document.querySelectorAll('.tabs .tab')) t.classList.toggle('active', t.dataset.tab === S.tab);
     const box = $('#labContent'); if (!S.source) return;
     if (S.tab === 'mouth') return renderMouth(box);
-    const ref = refAnalysis(), x = S.draft?.status === 'ready' && S.draft.chunkIndex === S.index ? S.draft : null;
-    if (!ref) { box.innerHTML = '<p class="muted">The reference audio could not be decoded.</p>'; return; }
-    const model = `Reference: ${esc(ref.analysis.model)}${x ? ` · Take: ${esc(x.take.model)}` : ''}`;
+    if (!S.source.buffer) { box.innerHTML = '<p class="muted">The reference audio could not be decoded.</p>'; return; }
+    const x = S.draft?.status === 'ready' && S.draft.chunkIndex === S.index ? S.draft : null, index = S.index, tab = S.tab;
+    let ref = x?.ref;
+    if (!ref) {
+      const pending = refAnalysis();
+      if (!box.querySelector('canvas')) box.innerHTML = '<p class="muted">Analyzing the reference…</p>';
+      ref = await pending;
+      if (S.index !== index || S.tab !== tab || (S.draft?.status === 'ready' && !x)) return;   // view changed meanwhile
+    }
+    const model = `Reference: ${esc(ref.model)}${x ? ` · Take: ${esc(x.take.model)}` : ''}`;
     const notes = x ? `<ul class="notes">${x.feedback.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : '<p class="muted">Record a take to compare.</p>';
     if (S.tab === 'pitch') {
       box.innerHTML = `<div class="row legend"><span class="r">━ reference</span>${x ? '<span class="k">╍ your take</span>' : ''}
         <span class="right"><button data-scale="hz" ${S.scale === 'hz' ? 'disabled' : ''}>Hz</button> <button data-scale="rel" ${S.scale === 'rel' ? 'disabled' : ''}>Relative</button></span></div>
         <canvas class="chart" id="pitchCanvas"></canvas>
         <p class="muted">${S.scale === 'hz' ? 'Pitch in Hz (log scale).' : 'Semitones from each speaker’s median, so different voices line up.'} Gaps are unvoiced sounds. ${model}</p>${notes}`;
-      drawPitch(ref.analysis, x?.take);
+      drawPitch(ref, x?.take);
     } else {
       box.innerHTML = `<p class="muted">Reference</p><canvas class="spec" id="specRef"></canvas>
         ${x ? '<p class="muted">Your take</p><canvas class="spec" id="specTake"></canvas>' : ''}
-        <p class="muted">Log-mel spectrogram, same time and frequency scale for both; brighter is louder relative to each clip’s peak. ${model}</p>${notes}
-        ${x?.phones?.feedback ? `<p><b>Sound recognizer:</b></p><ul class="notes">${x.phones.feedback.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}`;
-      const dur = Math.max(ref.analysis.duration, x?.take.duration || 0);
-      drawSpec($('#specRef'), ref.analysis, dur); if (x) drawSpec($('#specTake'), x.take, dur);
+        <p class="muted">Log-mel spectrogram, same time and frequency scale for both; darker is louder relative to each clip’s peak. ${model}</p>${notes}`;
+      const dur = Math.max(ref.duration, x?.take.duration || 0);
+      drawSpec($('#specRef'), ref, dur); if (x) drawSpec($('#specTake'), x.take, dur);
     }
   }
   const tickStep = (dur, px) => [.1, .25, .5, 1, 2, 5, 10, 30, 60].find(st => px * st / dur >= 48) || 60;
@@ -478,17 +468,16 @@
   }
 
   // ---------- import ------------------------------------------------------
-  function importStatus(msg, busy = false) {
+  function importStatus(msg, busy = false, skippable = false) {
     $('#importStatus').textContent = msg || '';
-    $('#upload').disabled = busy;
-    $('#url').disabled = $('#linkForm button').disabled = busy || !S.caps?.link?.available;
+    $('#upload').disabled = busy; $('#skipAsr').hidden = !skippable;
   }
   async function finishImport(r, blob, buffer) {
-    const rec = {key: `import:${Date.now()}`, kind: r.kind, title: r.title, blob, buffer, chunks: r.chunks,
+    const rec = {key: `import:${Date.now()}`, kind: 'upload', title: r.title, blob, buffer, chunks: r.chunks,
       duration: r.duration, segmenter: r.segmenter, created: Date.now()};
     await setSource(rec, 0);
     importStatus('');
-    if (r.note) toast(r.note, 10000);
+    if (r.note) toast(r.note, 12000);
     if (S.db) saveSource(rec).then(pruneSources).catch(() => toast('Imported, but it could not be stored for next time.'));
   }
   async function pruneSources() {
@@ -497,39 +486,86 @@
     const spare = sources.filter(s => !used.has(s.key)).sort((a, b) => b.created - a.created).slice(3);
     if (spare.length) await store('sources', 'readwrite', os => { spare.forEach(s => os.delete(s.key)); });
   }
-  const working = () => S.caps?.transcription?.available
-    ? 'Transcribing with Whisper… The first import downloads the model (about 1.6 GB) and can take several minutes.' : 'Splitting into phrases…';
+
+  // Whisper runs in a worker. Audio goes in as windows under 30 s, cut at pauses.
+  let asrWorker = null, asrJob = 0, skipAsr = null;
+  function transcribe(windows, onStatus) {
+    const job = ++asrJob;
+    asrWorker ||= new Worker('asr-worker.js', {type: 'module'});
+    return new Promise((resolve, reject) => {
+      const files = new Map();
+      skipAsr = () => { asrWorker.terminate(); asrWorker = null; resolve(null); };
+      asrWorker.onerror = e => { asrWorker = null; reject(new Error(e.message || 'the transcription worker failed to start')); };
+      asrWorker.onmessage = ({data: m}) => {
+        if (m.job !== job) return;
+        if (m.type === 'loading') onStatus(`Loading ${m.label}…`);
+        else if (m.type === 'download') {
+          files.set(m.file, [m.loaded || 0, m.total || 0]);
+          let a = 0, z = 0; for (const [l, t] of files.values()) { a += l; z += t; }
+          onStatus(`Downloading the transcription model (first time only): ${(a / 1048576).toFixed(0)} of ${(z / 1048576).toFixed(0)} MB`);
+        } else if (m.type === 'ready') onStatus(`Transcribing with ${m.label}…`);
+        else if (m.type === 'step') onStatus(`Transcribing… ${m.done} of ${m.total} sections`);
+        else if (m.type === 'done') resolve(m);
+        else if (m.type === 'error') reject(new Error(m.message));
+      };
+      asrWorker.postMessage({job, windows}, windows.map(w => w.audio.buffer));
+    }).finally(() => { skipAsr = null; });
+  }
+  // Group pause-split chunks into windows of at most 28 s.
+  function windowsFor(chunks, y16) {
+    const out = []; let cur = null;
+    for (const c of chunks) {
+      if (cur && c.end - cur.start <= 28) cur.end = c.end; else { cur = {start: c.start, end: c.end}; out.push(cur); }
+    }
+    return out.map(w => ({offset: w.start, audio: y16.slice(Math.floor(w.start * 16000), Math.ceil(w.end * 16000))}));
+  }
+  // Words → practice phrases: break at sentence ends, pauses over 0.45 s, or 8 s.
+  function phrasesFromWords(words, duration) {
+    const rows = []; let run = [];
+    const flush = () => {
+      const text = run.map(w => w.text).join('').trim();
+      if (text) rows.push({start: run[0].start, end: run.at(-1).end, text,
+        words: run.filter(w => w.text.trim()).map(w => ({text: w.text.trim(), start: +w.start.toFixed(3), end: +w.end.toFixed(3)}))});
+      run = [];
+    };
+    for (const w of [...words].sort((a, b) => a.start - b.start)) {
+      const t0 = Math.max(w.start, rows.at(-1)?.end ?? 0, run.at(-1)?.end ?? 0), t1 = Math.min(duration, w.end);
+      if (!w.text.trim() || t1 <= t0) continue;
+      if (run.length && (t1 - run[0].start > 8 || t0 - run.at(-1).end > .45)) flush();
+      run.push({text: w.text, start: t0, end: t1});
+      if (/[。！？!?]\s*$/.test(w.text)) flush();
+    }
+    if (run.length) flush();
+    rows.forEach((r, i) => {   // small playback margins so onsets and final morae aren't clipped
+      r.start = +Math.max(i ? rows[i - 1].end : 0, r.start - .12).toFixed(3);
+      r.end = +Math.min(i + 1 < rows.length ? rows[i + 1].start : duration, r.end + .15).toFixed(3);
+    });
+    return rows;
+  }
   async function importFile(file) {
     if (!file) return;
     if (file.size > MAX_IMPORT_BYTES) return importStatus('That file is larger than 100 MB.');
-    if (S.caps?.upload?.available) {
-      importStatus(`Uploading and decoding. ${working()}`, true);
-      try {
-        const form = new FormData(); form.append('name', file.name); form.append('file', file);
-        const r = await api('/api/import/upload', {method: 'POST', body: form});
-        const blob = await fetch(r.audio).then(x => { if (!x.ok) throw new Error('Decoded audio is missing.'); return x.blob(); });
-        return await finishImport(r, blob, await AudioLab.decode(blob));
-      } catch (e) {
-        if (e.status && e.status < 500) return importStatus(e.message);
-        importStatus(`${e.message} Trying in the browser instead…`, true);
-      }
-    }
+    const title = file.name.replace(/\.[^.]{1,5}$/, '');
+    let buffer, pauses;
     try {
-      importStatus('Decoding in the browser (no transcript)…', true);
-      const buffer = await AudioLab.decode(file);
+      importStatus('Decoding…', true);
+      buffer = await AudioLab.decode(file);
       if (buffer.duration > MAX_IMPORT_SECONDS) throw new Error('use audio no longer than 10 minutes');
-      const chunks = AudioLab.split(buffer);
-      if (!chunks.length) throw new Error('no speech was found');
-      await finishImport({kind: 'upload', title: file.name.replace(/\.[^.]{1,5}$/, ''), duration: buffer.duration, chunks, segmenter: 'pauses'}, AudioLab.wav(buffer), buffer);
-    } catch (e) { importStatus(`Could not import this file: ${e.message}`); }
-  }
-  async function importLink(url) {
-    importStatus(`Downloading audio. ${working()}`, true);
+      pauses = AudioLab.split(buffer);
+      if (!pauses.length) throw new Error('no speech was found');
+    } catch (e) { return importStatus(`Could not import this file: ${e.message}. Try WAV, MP3, M4A or MP4.`); }
+    const blob = AudioLab.wav(buffer);
+    let chunks = pauses, segmenter = 'pauses', note = null;
     try {
-      const r = await api('/api/import/link', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url})});
-      const blob = await fetch(r.audio).then(x => x.blob());
-      await finishImport(r, blob, await AudioLab.decode(blob));
-    } catch (e) { importStatus(e.message); }
+      importStatus('Preparing transcription…', true, true);
+      const y16 = await Analysis.to16k(buffer);
+      const r = await transcribe(windowsFor(pauses, y16), msg => importStatus(msg, true, true));
+      if (r) {
+        const rows = phrasesFromWords(r.words, buffer.duration);
+        if (rows.length) { chunks = rows; segmenter = r.label; } else note = 'Whisper found no Japanese speech, so the audio was split at pauses without a transcript.';
+      }
+    } catch (e) { note = `No transcript: ${e.message} The audio was split at pauses instead.`; }
+    await finishImport({title, duration: buffer.duration, chunks, segmenter, note}, blob, buffer);
   }
 
   // ---------- wiring --------------------------------------------------------
@@ -552,7 +588,7 @@
     $('#library').onclick = libraryAction;
     $('#importAgain').onclick = () => { $('#importBox').hidden = !$('#importBox').hidden; };
     $('#upload').onchange = e => { const f = e.target.files[0]; e.target.value = ''; importFile(f); };
-    $('#linkForm').onsubmit = e => { e.preventDefault(); importLink($('#url').value.trim()); };
+    $('#skipAsr').onclick = () => skipAsr?.();
     takeAudio.onerror = () => toast('This take could not be played.');
     let raf = 0;
     new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (S.source && S.view === 'studio') { drawWave(playEnd != null ? audio.currentTime : null); if (S.tab !== 'mouth') renderLab(); } }); }).observe($('main'));
@@ -568,19 +604,10 @@
 
   async function init() {
     wire();
-    const [caps, db] = await Promise.allSettled([api('/api/status'), openDb()]);
-    S.caps = caps.status === 'fulfilled' ? caps.value : null;
-    if (db.status === 'fulfilled') S.db = db.value; else S.dbError = `Browser storage is unavailable (${db.reason?.message}).`;
+    try { S.db = await openDb(); } catch (e) { S.dbError = `Browser storage is unavailable (${e.message}).`; }
     refreshCount();
-    const c = S.caps;
-    $('#linkForm').hidden = !c?.link?.available;
-    $('#linkNote').textContent = [
-      !c ? 'The local server is not reachable: files are split in the browser without transcripts.' : null,
-      c && !c.transcription.available ? 'No transcripts: install faster-whisper (see README) to get text and word timing.' : null,
-      c?.link?.available ? 'YouTube links only. YouTube sometimes blocks downloads; upload the file instead if it fails.' : null,
-    ].filter(Boolean).join(' ');
     importStatus('');
-    if (!window.isSecureContext) toast('Recording needs http://localhost. Playback still works.');
+    if (!window.isSecureContext) toast('Recording needs a secure (https) page. Playback still works.');
     // Reopen the most recent import, if any.
     if (S.db) {
       try {

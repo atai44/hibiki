@@ -1,46 +1,32 @@
 # Hibiki
 
-Japanese shadowing practice. Upload a recording and Hibiki splits it into phrases with a transcript. Play a phrase (the words light up as they're spoken), record yourself after a 3-second countdown, and compare pitch and spectrogram with the original. Takes you keep are stored in your browser.
+Japanese shadowing practice that runs entirely in the browser.
 
-## Run
+1. Upload a recording of Japanese speech. It is transcribed with Whisper and split into phrases.
+2. Play a phrase. Each word lights up as it is spoken.
+3. Record yourself after a 3-second countdown, either along with the reference (use headphones) or solo.
+4. Compare the pitch contour and spectrogram with the original, then keep the take or retake it.
 
-```sh
-python3 -m venv .venv && . .venv/bin/activate
-python -m pip install -r requirements-analysis.txt -r requirements-media.txt
-python server.py
-```
+Nothing is uploaded. Audio, transcripts and saved takes stay in your browser (IndexedDB).
 
-Open http://localhost:8765. Microphone access requires localhost. The server only accepts connections from this machine.
+## How it works
 
-- **Transcripts.** These come from Whisper `large-v3-turbo` through faster-whisper. The first import downloads the model (about 1.6 GB) from Hugging Face, and transcribing on a CPU can take a minute or more. Set `SHADOW_ASR_MODEL` to choose another model, for example `small` for speed, or `off` for no transcript. If Whisper can't run, the import still works: phrases are split at pauses, without text.
-- **YouTube links** work when YouTube allows the download. Otherwise, upload the file.
-- **Port in use?** Run `python server.py --port 8766`.
-
-## Microphone troubleshooting
-
-The mic level meter moves during the countdown. If it stays flat:
-
-- **macOS:** open System Settings → Privacy & Security → Microphone and allow your browser, then restart the browser.
-- **Input device:** check System Settings → Sound → Input.
-- **Bluetooth headsets:** AirPods and similar switch to low-quality call audio while their mic is in use. Use the built-in mic with wired or Bluetooth headphones only for listening.
-
-Hibiki records raw samples (WAV), not compressed browser audio.
-
-## Files
-
-| Path | What it is |
+| File | Role |
 | --- | --- |
-| `server.py` | Serves `static/` plus the local API (import, analysis) |
-| `static/index.html`, `style.css`, `app.js` | The page |
-| `static/recorder-worklet.js` | Microphone capture |
-| `static/browser-audio.js` | Fallback decoding and analysis when the server packages are missing |
-| `static/mouth.js` | Target mouth-shape diagrams |
-| `analysis.py`, `media_import.py`, `phone_feedback.py` | Pitch and spectrum analysis, import and transcription, optional phone model (`PHONES.md`) |
+| `web/index.html`, `style.css`, `app.js` | The page |
+| `web/recorder-worklet.js` | Raw microphone capture (saved as WAV) |
+| `web/asr-worker.js` | Whisper through transformers.js, with word timestamps. It tries large-v3-turbo on WebGPU, then small, then base. The model downloads from Hugging Face on the first import and is cached by the browser. |
+| `web/analysis.js` | SwiftF0 neural pitch through onnxruntime-web (`web/models`, MIT), and the take-vs-reference comparison |
+| `web/audio.js` | Decoding, pause splitting, spectrum, and a fallback YIN pitch tracker |
+| `web/mouth.js` | Target mouth-shape diagrams |
+
+Every push to `main` publishes `web/` to GitHub Pages (`.github/workflows/pages.yml`).
 
 ## Tests
 
 ```sh
 node --test tests/browser-audio.test.cjs
-python -m unittest discover -s tests -p 'test_*.py'
-node tests/e2e-studio.cjs     # with the server running; needs Playwright + Chromium
+HIBIKI_LIBS=<dir with onnxruntime-web and @huggingface/transformers> node tests/e2e.cjs   # Playwright + Chromium
 ```
+
+The café recording in `tests/fixtures` is synthesized speech (CC BY 3.0; see `CREDITS.md`) and is used only by the tests.

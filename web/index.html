@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hibiki</title>
-<link rel="stylesheet" href="/static/style.css">
+<meta name="description" content="Japanese shadowing practice: upload audio, follow the transcript, record yourself and compare pitch.">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
@@ -15,11 +16,10 @@
 <div id="studio">
   <section id="importBox">
     <h2>Import audio</h2>
-    <p class="muted">Upload a recording of Japanese speech (audio or video, up to 10 minutes / 100 MB). It is split into phrases at pauses.</p>
+    <p class="muted">Upload a recording of Japanese speech (audio or video, up to 10 minutes). It is transcribed and split into phrases. Everything runs in your browser; nothing is uploaded anywhere.</p>
     <p><input type="file" id="upload" accept="audio/*,video/*"></p>
-    <form id="linkForm"><input id="url" type="url" placeholder="or paste a YouTube link" required> <button>Import link</button></form>
-    <p class="muted" id="linkNote"></p>
     <p id="importStatus" role="status"></p>
+    <p><button id="skipAsr" hidden>Skip transcript (split at pauses only)</button></p>
   </section>
 
   <div id="practice" hidden>
@@ -52,8 +52,10 @@
 <section id="library" hidden></section>
 </main>
 <div id="toast" role="status" hidden></div>
-<script src="/static/browser-audio.js"></script>
-<script src="/static/mouth.js"></script>
-<script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.js"></script>
+<script src="audio.js"></script>
+<script src="analysis.js"></script>
+<script src="mouth.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

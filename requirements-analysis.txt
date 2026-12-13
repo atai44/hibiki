@@ -1,5 +1,0 @@
-numpy>=1.24,<3
-scipy>=1.11,<2
-soundfile>=0.12,<1
-swift-f0==0.3.0
-praat-parselmouth>=0.4.6,<0.5

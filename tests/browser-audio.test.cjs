@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 global.window = {};
-require('../static/browser-audio.js');
+require('../web/audio.js');
 const {analyze, split, wav, compare, decode} = window.AudioLab;
 function fixture(sr, secs, fn) {
   const data = Float32Array.from({length: Math.round(sr*secs)}, (_,i) => fn(i/sr));
