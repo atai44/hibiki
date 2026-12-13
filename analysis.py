@@ -38,8 +38,8 @@ def _pitch(audio):
             r = _detector().detect(y, SR, fmin=FMIN, fmax=FMAX)
             t, hz, valid = r.timestamps, r.pitch_hz, r.confidence >= .7
             model = 'SwiftF0 · pretrained neural pitch'
-        except (ImportError, RuntimeError, OSError) as exc:
-            logger.warning('SwiftF0 unavailable, using Praat: %s', exc)
+        except Exception as exc:  # onnxruntime errors don't subclass RuntimeError
+            logger.warning('SwiftF0 failed (%s: %s); using Praat', type(exc).__name__, exc)
             model = None
     else:
         model = None

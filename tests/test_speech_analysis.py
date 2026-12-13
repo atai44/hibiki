@@ -25,6 +25,15 @@ class SpeechAnalysisTest(unittest.TestCase):
         sf.write(p, data, 24000)
         return analyze(p)
 
+    def test_model_runtime_error_falls_back_to_praat(self):
+        class OrtFail(Exception):   # onnxruntime's errors derive from Exception only
+            pass
+        broken = type('Broken', (), {'detect': lambda *a, **k: (_ for _ in ()).throw(OrtFail('session failed'))})()
+        with patch.dict(os.environ, {'PITCH_ENGINE': 'auto'}), patch('analysis._detector', return_value=broken):
+            clip = self.clip(self.sine)
+        self.assertTrue(clip['model'].startswith('Praat'))
+        self.assertTrue(any(v for _, v in clip['pitch']))
+
     def test_bundled_model_and_spectrum(self):
         with patch.dict(os.environ, {'PITCH_ENGINE':'auto'}):
             clip = self.clip(np.column_stack((self.sine,self.sine)))

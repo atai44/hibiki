@@ -235,9 +235,9 @@ class Handler(SimpleHTTPRequestHandler):
             self._json({'error': exc.message}, exc.status)
         except ValueError as exc:   # MediaError and analysis input errors are user-actionable
             self._json({'error': str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
-        except Exception:
+        except Exception as exc:
             log.exception('Request failed')
-            self._json({'error': 'The local server hit an unexpected error. See the server log.'},
+            self._json({'error': f'Server error ({type(exc).__name__}: {exc}). Full details are in the server terminal.'},
                        HTTPStatus.INTERNAL_SERVER_ERROR)
 
     # ---- API -------------------------------------------------------------

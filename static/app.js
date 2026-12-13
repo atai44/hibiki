@@ -6,7 +6,7 @@
   const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`; };
   const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const MAX_TAKE = 30, COUNTDOWN = 3, MAX_IMPORT_BYTES = 100 * 1024 ** 2, MAX_IMPORT_SECONDS = 600;
+  const MAX_TAKE = 30, COUNTDOWN = 3, PRE_ROLL = .3, MAX_IMPORT_BYTES = 100 * 1024 ** 2, MAX_IMPORT_SECONDS = 600;
 
   const S = {caps: null, source: null, index: 0, tab: 'pitch', scale: 'hz', mouth: null, refCache: new Map(),
     rec: null, draft: null, takeCount: new Map(), db: null, dbError: null, view: 'studio'};
@@ -169,14 +169,15 @@
     if (S.rec || !S.source) return;
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) return showError(micError({name: 'Unsupported', message: 'this browser cannot record audio here'}));
     stopPlayback(); takeAudio.pause(); clearDraft();
-    const rec = {mode: mode(), blocks: [], level: 0, peak: 0, anyNonZero: false, capturing: false};
+    const rec = {mode: mode(), blocks: [], pre: [], level: 0, peak: 0, anyNonZero: false, capturing: false};
     S.rec = rec;
     // Create and resume the context inside the click so Safari lets it run.
     try { rec.ctx = new (window.AudioContext || window.webkitAudioContext)(); rec.ctx.resume().catch(() => {}); }
     catch (e) { S.rec = null; return showError(`Audio could not start: ${e.message}`); }
     renderRec('Waiting for microphone permission…'); updateButtons();
     try {
-      rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: true}});
+      // No automatic gain: during the silent countdown it raises the gain, so the first syllable comes in loud and noisy.
+      rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: true, autoGainControl: false}});
       await rec.ctx.audioWorklet.addModule('/static/recorder-worklet.js');
       await rec.ctx.resume();
     } catch (e) { release(rec); if (S.rec === rec) S.rec = null; return showError(micError(e)); }
@@ -190,6 +191,7 @@
       for (let i = 0; i < b.length; i++) { const v = Math.abs(b[i]); if (v > p) p = v; }
       rec.level = Math.max(p, rec.level * .85); if (p > 0) rec.anyNonZero = true;
       if (rec.capturing) { rec.blocks.push(b); rec.peak = Math.max(rec.peak, p); }
+      else { rec.pre.push(b); while (rec.pre.length > Math.ceil(PRE_ROLL * rec.rate / b.length)) rec.pre.shift(); }
     };
     const meter = () => {
       if (S.rec !== rec) return;
@@ -203,6 +205,7 @@
       renderRec(null, n); updateButtons(); await sleep(1000);
     }
     if (S.rec !== rec) return;
+    rec.blocks = rec.pre; rec.pre = [];   // keep ~0.3 s from before “go” so an early start isn't cut off
     rec.capturing = true; rec.started = performance.now();
     renderRec(); updateButtons();
     rec.limit = setTimeout(() => stopRecording(), MAX_TAKE * 1000);
@@ -367,7 +370,13 @@
     const canvas = $('#pitchCanvas'); if (!canvas) return;
     const [g, W, H] = canvasCtx(canvas), L = 44, R = 6, T = 6, B = 20, pw = W - L - R, ph = H - T - B, rel = S.scale === 'rel';
     const med = a => { const v = a.pitch.map(p => p[1]).filter(Number.isFinite).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : null; };
-    const series = [ref, take].filter(Boolean).map(a => { const m = med(a); return a.pitch.map(([t, f]) => [t, f == null ? null : rel ? 12 * Math.log2(f / m) : Math.log2(f)]); });
+    // Single-frame blips are tracker noise, not intonation: hide voiced runs shorter than 3 frames.
+    const clean = pts => pts.map(([t, f], i) => {
+      if (f == null) return [t, null];
+      let a = i, z = i; while (a > 0 && pts[a - 1][1] != null) a--; while (z < pts.length - 1 && pts[z + 1][1] != null) z++;
+      return [t, z - a + 1 < 3 ? null : f];
+    });
+    const series = [ref, take].filter(Boolean).map(a => { const p = clean(a.pitch), m = med({pitch: p}); return p.map(([t, f]) => [t, f == null ? null : rel ? 12 * Math.log2(f / m) : Math.log2(f)]); });
     const vals = series.flat().map(p => p[1]).filter(v => v != null), dur = Math.max(ref.duration, take?.duration || 0);
     let lo, hi;
     if (rel) { const m = Math.max(6, ...vals.map(Math.abs)); lo = -Math.ceil(m / 2) * 2; hi = -lo; }
