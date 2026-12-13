@@ -49,18 +49,46 @@
   }
 
   // ---------- source and phrases ------------------------------------------
-  const audio = new Audio(), takeAudio = new Audio();
-  audio.preload = 'auto';
-  let playEnd = null, playRaf = 0, playResolve = null;
+  // ---------- one audio engine ----------------------------------------------
+  // A single AudioContext plays everything (the phrase, your take, saved takes) straight from
+  // decoded samples, and records the microphone. It is created on the first click and kept
+  // running, so the output device never has to wake up again at the start of a clip.
+  let ac = null, voice = null, playRaf = 0;
+  function engine() {
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state !== 'running') ac.resume().catch(() => {});
+    return ac;
+  }
+  const decode = async blob => engine().decodeAudioData(await blob.arrayBuffer());
+  function toAudioBuffer(b) {
+    if (window.AudioBuffer && b instanceof AudioBuffer) return b;
+    const out = engine().createBuffer(1, b.length, b.sampleRate); out.copyToChannel(b.getChannelData(0), 0); return out;
+  }
+  // Play part of a buffer. Resolves when it ends or is stopped.
+  function play(buffer, kind, offset = 0, duration = buffer.duration - offset, onStop = null) {
+    stopVoice();
+    const ctx = engine(), node = ctx.createBufferSource();
+    node.buffer = buffer; node.connect(ctx.destination);
+    const when = ctx.currentTime + .03;
+    node.start(when, offset, duration);
+    return new Promise(resolve => {
+      voice = {node, kind, when, offset, resolve, onStop};
+      node.onended = () => { if (voice?.node === node) stopVoice(); };
+    });
+  }
+  function stopVoice() {
+    const v = voice; if (!v) return; voice = null;
+    v.node.onended = null; try { v.node.stop(); } catch { /* already stopped */ } v.node.disconnect();
+    v.onStop?.(); v.resolve();
+  }
+  const voicePos = () => voice ? voice.offset + Math.max(0, ac.currentTime - voice.when) : null;
 
   async function setSource(rec, index = 0) {
     stopPlayback(); await stopRecording(true); clearDraft();
-    if (S.source) URL.revokeObjectURL(S.source.audioUrl);
-    const src = {...rec, audioUrl: URL.createObjectURL(rec.blob)};
+    const src = {...rec};
     S.source = src; S.refCache.clear(); S.index = Math.min(index, src.chunks.length - 1);
-    audio.src = src.audioUrl;
     if (!src.buffer) {
-      try { src.buffer = await AudioLab.decode(src.blob); } catch (e) { toast(`Could not decode this audio: ${e.message}`); }
+      try { src.buffer = await decode(src.blob); } catch (e) { toast(`Could not decode this audio: ${e.message}`); }
     }
     const how = src.segmenter && src.segmenter !== 'pauses' ? `transcribed with ${src.segmenter}` : 'split at pauses, no transcript';
     $('#sourceTitle').textContent = src.title;
@@ -107,9 +135,12 @@
     }
     const m = Math.max(...out, 1e-6); return out.map(v => v / m);
   }
+  let peakCache = {key: null, p: null};
   function drawWave(cursor = null) {
     const canvas = $('#wave'); if (!S.source || canvas.offsetParent === null) return;
-    const [g, w, h] = canvasCtx(canvas), c = chunk(), p = peaks(S.source.buffer, c.start, c.end, Math.max(40, Math.floor(w / 3)));
+    const [g, w, h] = canvasCtx(canvas), c = chunk(), n = Math.max(40, Math.floor(w / 3)), key = `${S.source.key}|${S.index}|${n}|${!!S.source.buffer}`;
+    if (peakCache.key !== key) peakCache = {key, p: peaks(S.source.buffer, c.start, c.end, n)};
+    const p = peakCache.p;
     const frac = cursor == null ? -1 : (cursor - c.start) / (c.end - c.start), bw = w / p.length;
     p.forEach((v, k) => {
       g.fillStyle = (k + .5) / p.length <= frac ? css('--ref') : css('--muted');
@@ -118,31 +149,23 @@
   }
   function updateClock(t) { const c = chunk(); $('#clock').textContent = `${fmt(t - c.start)} / ${fmt(c.end - c.start)}`; }
   function playChunk() {
-    stopPlayback(); takeAudio.pause();
-    const c = chunk(); playEnd = c.end;
-    audio.playbackRate = +$('#speed').value; audio.preservesPitch = audio.webkitPreservesPitch = true;
-    audio.currentTime = c.start;
-    return new Promise(resolve => {
-      playResolve = resolve;
-      audio.play().then(() => {
-        $('#play').textContent = 'Stop';
-        const tick = () => {
-          if (playEnd == null) return;
-          if (audio.currentTime >= playEnd || audio.ended) return stopPlayback();
-          updateClock(audio.currentTime); drawWave(audio.currentTime); karaoke(audio.currentTime);
-          playRaf = requestAnimationFrame(tick);
-        };
-        tick();
-      }).catch(e => { toast(`Playback failed: ${e.message}`); stopPlayback(); });
+    const c = chunk();
+    if (!S.source.buffer) { toast('This audio could not be decoded, so it can’t be played.'); return Promise.resolve(); }
+    const done = play(S.source.buffer, 'ref', c.start, c.end - c.start, () => {
+      cancelAnimationFrame(playRaf); $('#play').textContent = 'Play';
+      if (S.source) { updateClock(chunk().start); drawWave(); karaoke(null); }
     });
+    $('#play').textContent = 'Stop';
+    const tick = () => {
+      if (voice?.kind !== 'ref') return;
+      const t = voicePos(); updateClock(t); drawWave(t); karaoke(t);
+      playRaf = requestAnimationFrame(tick);
+    };
+    tick();
+    return done;
   }
-  function stopPlayback() {
-    cancelAnimationFrame(playRaf); playEnd = null;
-    if (!audio.paused) audio.pause();
-    $('#play').textContent = 'Play';
-    if (S.source) { updateClock(chunk().start); drawWave(); karaoke(null); }
-    const r = playResolve; playResolve = null; r?.();
-  }
+  const stopPlayback = () => { if (voice?.kind === 'ref') stopVoice(); };
+  const playing = () => voice?.kind === 'ref';
 
   // ---------- recording -------------------------------------------------------
   // Raw samples are captured with an AudioWorklet and saved as WAV. This avoids
@@ -159,27 +182,29 @@
   }
   const SILENT_MIC = 'The browser is receiving pure silence from the microphone. On a Mac: System Settings → Privacy & Security → Microphone → allow your browser (then restart it), and check System Settings → Sound → Input for the right device and level.';
 
+  let workletReady = null;
   async function startRecording() {
     if (S.rec || !S.source) return;
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) return showError(micError({name: 'Unsupported', message: 'this browser cannot record audio here'}));
-    stopPlayback(); takeAudio.pause(); clearDraft();
+    stopVoice(); clearDraft();
     const rec = {mode: mode(), blocks: [], pre: [], level: 0, peak: 0, anyNonZero: false, capturing: false};
     S.rec = rec;
-    // Create and resume the context inside the click so Safari lets it run.
-    try { rec.ctx = new (window.AudioContext || window.webkitAudioContext)(); rec.ctx.resume().catch(() => {}); }
-    catch (e) { S.rec = null; return showError(`Audio could not start: ${e.message}`); }
+    let ctx;
+    try { ctx = engine(); } catch (e) { S.rec = null; return showError(`Audio could not start: ${e.message}`); }
     renderRec('Waiting for microphone permission…'); updateButtons();
     try {
       // Raw microphone signal: no echo cancellation, noise suppression or automatic gain.
       rec.stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
-      await rec.ctx.audioWorklet.addModule('recorder-worklet.js');
-      await rec.ctx.resume();
+      workletReady ||= ctx.audioWorklet.addModule('recorder-worklet.js').catch(e => { workletReady = null; throw e; });
+      await workletReady;
+      await ctx.resume();
     } catch (e) { release(rec); if (S.rec === rec) S.rec = null; return showError(micError(e)); }
     if (S.rec !== rec) return release(rec);
-    rec.rate = rec.ctx.sampleRate;
-    const src = rec.ctx.createMediaStreamSource(rec.stream), node = new AudioWorkletNode(rec.ctx, 'hibiki-recorder'), mute = rec.ctx.createGain();
-    mute.gain.value = 0; src.connect(node).connect(mute).connect(rec.ctx.destination);
-    rec.node = node;
+    rec.rate = ctx.sampleRate;
+    // Mic → recorder. The recorder's output goes nowhere audible; it only has to be pulled.
+    const src = ctx.createMediaStreamSource(rec.stream), node = new AudioWorkletNode(ctx, 'hibiki-recorder'), mute = ctx.createGain();
+    mute.gain.value = 0; src.connect(node).connect(mute).connect(ctx.destination);
+    Object.assign(rec, {src, node, mute});
     node.port.onmessage = e => {
       const b = e.data; let p = 0;
       for (let i = 0; i < b.length; i++) { const v = Math.abs(b[i]); if (v > p) p = v; }
@@ -212,8 +237,8 @@
   function release(rec) {
     clearTimeout(rec.limit); clearTimeout(rec.tail); clearTimeout(rec.silenceCheck); cancelAnimationFrame(rec.raf);
     if (rec.node) { rec.node.port.onmessage = null; rec.node.disconnect(); }
+    rec.src?.disconnect(); rec.mute?.disconnect();
     rec.stream?.getTracks().forEach(t => t.stop());
-    rec.ctx?.close().catch(() => {});
   }
   async function stopRecording(discard = false) {
     const rec = S.rec; if (!rec || rec.stopping) return;
@@ -248,18 +273,17 @@
 
   // ---------- takes and analysis ------------------------------------------
   function clearDraft() {
-    takeAudio.pause();
-    if (S.draft?.url) URL.revokeObjectURL(S.draft.url);
+    if (voice?.kind === 'take') stopVoice();
     S.draft = null; if (!S.rec) $('#draft').innerHTML = '';
   }
   async function processTake(take, saved = null) {
     const key = `${S.source.key}#${S.index}`, n = saved ? null : (S.takeCount.get(key) || 0) + 1;
     if (n) S.takeCount.set(key, n);
-    const x = {blob: take.blob, url: URL.createObjectURL(take.blob), buffer: take.buffer, mode: take.mode, n, chunkIndex: S.index,
+    const x = {blob: take.blob, buffer: take.buffer, mode: take.mode, n, chunkIndex: S.index,
       status: 'analyzing', saved: saved?.id || null, silent: take.silent};
     S.draft = x; renderDraft();
     if (!x.buffer) {
-      try { x.buffer = await AudioLab.decode(x.blob); } catch (e) { x.status = 'error'; x.error = `This take could not be decoded (${e.message}).`; return renderDraft(); }
+      try { x.buffer = await decode(x.blob); } catch (e) { x.status = 'error'; x.error = `This take could not be decoded (${e.message}).`; return renderDraft(); }
     }
     x.duration = x.buffer.duration;
     let peak = 0; const ch = x.buffer.getChannelData(0); for (let i = 0; i < ch.length; i += 2) peak = Math.max(peak, Math.abs(ch[i]));
@@ -308,8 +332,12 @@
       duration: s.duration, segmenter: s.segmenter, created: s.created}));
   }
   function playTake() {
-    if (!S.draft) return;
-    stopPlayback(); takeAudio.src = S.draft.url; takeAudio.play().catch(e => toast(`Playback failed: ${e.message}`));
+    const x = S.draft; if (!x?.buffer) return;
+    if (voice?.kind === 'take') return stopVoice();
+    const label = t => { const b = document.querySelector('[data-act="playtake"]'); if (b) b.textContent = t; };
+    x.audioBuffer ||= toAudioBuffer(x.buffer);
+    play(x.audioBuffer, 'take', 0, undefined, () => label('Play take'));
+    label('Stop');
   }
 
   // ---------- analysis views --------------------------------------------------
@@ -424,17 +452,13 @@
   }
 
   // ---------- saved takes --------------------------------------------------
-  let libAudio = null, libUrl = null;
-  function stopLib() {
-    libAudio?.pause(); if (libUrl) URL.revokeObjectURL(libUrl); libAudio = libUrl = null;
-    for (const b of document.querySelectorAll('[data-lplay]')) b.textContent = 'Play';
-  }
+  function stopLib() { if (voice?.kind === 'lib') stopVoice(); }
   async function showView(view) {
     S.view = view; stopLib();
     $('#studio').hidden = view !== 'studio'; $('#library').hidden = view !== 'library';
     $('#studioNav').classList.toggle('active', view === 'studio'); $('#libraryNav').classList.toggle('active', view === 'library');
     if (view === 'studio') { drawWave(); renderLab(); return; }
-    stopPlayback(); takeAudio.pause();
+    stopVoice();
     const lib = $('#library');
     if (!S.db) { lib.innerHTML = `<p>${esc(S.dbError)} Saved takes need browser storage, which may be off in private windows.</p>`; return; }
     let takes; try { takes = (await allTakes()).sort((a, b) => b.created - a.created); } catch (e) { lib.innerHTML = `<p class="warn">Could not read storage: ${esc(e.message)}</p>`; return; }
@@ -448,9 +472,10 @@
     const take = await store('takes', 'readonly', os => os.get(row.dataset.id)).catch(() => null);
     if (!take) return toast('That take is no longer stored.');
     if (btn.hasAttribute('data-lplay')) {
-      const same = libAudio?.dataset.id === take.id; stopLib(); if (same) return;
-      libUrl = URL.createObjectURL(take.blob); libAudio = new Audio(libUrl); libAudio.dataset.id = take.id; libAudio.onended = stopLib;
-      btn.textContent = 'Stop'; libAudio.play().catch(err => { toast(`Playback failed: ${err.message}`); stopLib(); });
+      const same = voice?.kind === 'lib' && voice.id === take.id; stopVoice(); if (same) return;
+      let buf; try { buf = await decode(take.blob); } catch (err) { return toast(`This take could not be played (${err.message}).`); }
+      play(buf, 'lib', 0, undefined, () => { for (const b of document.querySelectorAll('[data-lplay]')) b.textContent = 'Play'; });
+      voice.id = take.id; btn.textContent = 'Stop';
     } else if (btn.hasAttribute('data-ldel')) {
       if (!confirm('Delete this take?')) return;
       await store('takes', 'readwrite', os => os.delete(take.id)).catch(err => toast(`Delete failed: ${err.message}`));
@@ -549,7 +574,7 @@
     let buffer, pauses;
     try {
       importStatus('Decoding…', true);
-      buffer = await AudioLab.decode(file);
+      buffer = await decode(file);
       if (buffer.duration > MAX_IMPORT_SECONDS) throw new Error('use audio no longer than 10 minutes');
       pauses = AudioLab.split(buffer);
       if (!pauses.length) throw new Error('no speech was found');
@@ -570,11 +595,12 @@
 
   // ---------- wiring --------------------------------------------------------
   function wire() {
-    $('#play').onclick = () => (playEnd != null ? stopPlayback() : playChunk());
+    // Start the audio engine on the first click or key press, so it is warm before anything plays.
+    for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { try { engine(); } catch { /* no Web Audio */ } }, true);
+    $('#play').onclick = () => (playing() ? stopPlayback() : playChunk());
     $('#record').onclick = () => (!S.rec ? startRecording() : S.rec.capturing ? stopRecording() : stopRecording(true));
     $('#prev').onclick = () => select(S.index - 1); $('#next').onclick = () => select(S.index + 1);
     $('#chunkList').onclick = e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); };
-    $('#speed').onchange = () => { audio.playbackRate = +$('#speed').value; };
     $('#draft').onclick = e => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'playtake') playTake(); else if (act === 'keep') keepDraft(); else if (act === 'retake') startRecording(); else if (act === 'discard') clearDraft();
@@ -589,9 +615,8 @@
     $('#importAgain').onclick = () => { $('#importBox').hidden = !$('#importBox').hidden; };
     $('#upload').onchange = e => { const f = e.target.files[0]; e.target.value = ''; importFile(f); };
     $('#skipAsr').onclick = () => skipAsr?.();
-    takeAudio.onerror = () => toast('This take could not be played.');
     let raf = 0;
-    new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (S.source && S.view === 'studio') { drawWave(playEnd != null ? audio.currentTime : null); if (S.tab !== 'mouth') renderLab(); } }); }).observe($('main'));
+    new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { if (S.source && S.view === 'studio') { drawWave(playing() ? voicePos() : null); if (S.tab !== 'mouth') renderLab(); } }); }).observe($('main'));
     document.addEventListener('keydown', e => {
       if (e.target.closest('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey || S.view !== 'studio' || !S.source) return;
       if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); $('#play').click(); }

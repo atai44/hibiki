@@ -91,6 +91,9 @@ const mic = f => ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media
     const lab = await page.textContent('#labContent');
     assert.match(lab, /your take/); assert.match(lab, /Pacing|Too little|too few/);
     console.log('   ' + lab.replace(/\s+/g, ' ').match(/Pacing[^.]*\./)?.[0]);
+    await page.click('[data-act="playtake"]');
+    await page.waitForFunction(() => document.querySelector('[data-act="playtake"]').textContent === 'Stop');
+    await page.waitForFunction(() => document.querySelector('[data-act="playtake"]').textContent === 'Play take', null, {timeout: 8000});
   });
   if (shots) await page.screenshot({path: path.join(shots, 'web-take.png'), fullPage: true});
   await step('shadow-along take plays reference and stops itself', async () => {
