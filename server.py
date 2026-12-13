@@ -8,6 +8,7 @@ rejects foreign Host/Origin headers, and never acts as a general download proxy:
 links go through media_import's YouTube allowlist and size/time caps.
 """
 import argparse
+import errno
 from email.parser import BytesParser
 from email.policy import HTTP
 import importlib.util
@@ -336,7 +337,15 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     render_index()  # fail fast on a broken template
     ThreadingHTTPServer.daemon_threads = True
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    try:
+        httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        raise SystemExit(f'Port {args.port} is already in use, probably by another Hibiki server you started earlier.\n'
+                         f'Open http://localhost:{args.port} if that one is still running, stop it with:\n'
+                         f'    lsof -ti tcp:{args.port} | xargs kill\n'
+                         f'or start this one on another port:  python server.py --port {args.port + 1}')
     caps = capabilities()
     log.info('Hibiki on http://%s:%d  analysis=%s upload=%s link=%s asr=%s phones=%s', 'localhost' if args.host != '::1' else '[::1]',
              args.port, caps['analysis']['engine'] or 'browser only', caps['upload']['available'],
