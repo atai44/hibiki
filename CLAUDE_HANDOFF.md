@@ -1,6 +1,8 @@
 # Hibiki: handoff to Claude
 
-**Status: working speech-processing components and starter lesson; unfinished website.** There is no runnable app entry point yet. The user asked to stop implementation and package the work. No GPU is required for the initial integration.
+**Status (updated):** steps 1–5 below are implemented. `python server.py` serves the studio at http://localhost:8765; see `README.md`. Acceptance checks are in `tests/test_server.py` and `tests/e2e-studio.cjs`. Not yet verified: a real (non-fake) microphone, Safari/Firefox, a successful YouTube download (the build sandbox blocks YouTube), Whisper transcription and the phone model with real weights.
+
+_Original status: working speech-processing components and starter lesson; unfinished website. No GPU is required._
 
 ## Product brief
 

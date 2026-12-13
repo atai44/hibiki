@@ -1,0 +1,59 @@
+/* Components added by the studio controller; studio.css holds the designed shell. */
+@font-face{font-family:'Hibiki JP';src:url(/static/lesson-jp.ttf) format('truetype');font-display:swap}
+#phrase,.chunkBody b[lang=ja],[lang=ja]{font-family:'Hibiki JP','Hiragino Kaku Gothic ProN','Yu Gothic','Noto Sans CJK JP',sans-serif}
+#phrase.untitled{font-family:inherit;color:var(--muted)}
+.mono{font:11px var(--mono);color:var(--muted)}
+#record.recording{background:var(--ink);color:var(--paper)}
+.quietbtn{padding:10px 12px;font-size:13px;color:var(--muted)}
+#draft{display:grid;gap:10px}
+.draftrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.draftrow.error,.draftrow.warn{background:var(--accentbg);color:var(--ink);border-radius:6px;padding:9px 12px}
+.draftrow.error svg,.draftrow.warn svg{color:var(--accent)}
+.draftactions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#draft .draftactions button{margin-left:0}
+.enginechip{margin-left:auto}
+.savedmark{color:var(--green)}
+.recDot{width:10px;height:10px;border-radius:50%;background:var(--accent);animation:pulse 1.1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.meter{flex:1;min-width:80px;height:6px;border-radius:3px;background:var(--tint);overflow:hidden}
+.meter span{display:block;height:100%;width:0;background:var(--green);transition:width .08s}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border-radius:0;padding:2px 8px;font-size:10px;color:var(--muted)}
+.seg button.on{background:var(--tint);color:var(--ink)}
+.legend .key{font-style:normal}
+.tips.empty{list-style:none;padding-left:14px;color:var(--muted)}
+.tips li{margin:4px 0}
+.speclabel{font:600 9px var(--mono);letter-spacing:1px;color:var(--muted);text-transform:uppercase;margin:10px 0 3px}
+.spec{height:110px;border-radius:4px}
+.ramp{display:inline-block;width:60px;height:8px;border-radius:2px;background:linear-gradient(90deg,#111827,#214a6c,#258378,#7ab54c,#f6d55c)}
+.phones{margin-top:12px;border:1px solid var(--line);border-radius:6px;padding:10px 14px;font-size:13px}
+.phones ul{margin:6px 0;padding-left:18px}
+.banner{display:flex;gap:8px;align-items:center;background:var(--accentbg);border-radius:6px;padding:8px 12px;font-size:12px;margin-bottom:8px}
+.banner svg{color:var(--accent);width:15px;height:15px}
+.mouthSelect{flex-wrap:wrap}
+.mouthSelect button{font-size:15px;min-width:44px}
+.mouthSelect .inphrase{border-color:var(--green)}
+.mouthDiagram{align-items:flex-start;flex-wrap:wrap}
+.mouthDiagram>p{flex:1;min-width:200px}
+.mouthDiagram b{font-size:15px;margin-bottom:3px}
+.examples{display:block;margin-top:6px;color:var(--green);font-size:12px}
+.mouthArt{display:flex;gap:10px;background:var(--greenbg);border-radius:8px;padding:8px}
+.mouthDiagram .mouthArt svg{height:110px;width:auto}
+.mouthArt .front{width:130px}.mouthArt .side{width:140px}
+.mouthArt .lip{fill:#d9776a;stroke:#a6493d;stroke-width:1}
+.mouthArt .lips{fill:#d9776a;stroke:#a6493d;stroke-width:1.2}
+.mouthArt .cavity{fill:#4a1f22}
+.mouthArt .teeth{fill:#fbf7ee}
+.mouthArt .skin{fill:none;stroke:var(--muted);stroke-width:1.4;opacity:.6}
+.mouthArt .palate{fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round}
+.mouthArt .velum{stroke-dasharray:3 2}
+.mouthArt .tooth{fill:#fbf7ee;stroke:var(--muted);stroke-width:.8}
+.mouthArt .tongue{fill:#e48a7d;stroke:#a6493d;stroke-width:1.2}
+.mouthArt .tiny{font:7px var(--mono);fill:var(--muted)}
+.drop.over{background:var(--accentbg)}
+.spinner{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;margin-right:8px;vertical-align:-2px;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.libraryRow button{padding:7px 11px}
+.footnote a{text-decoration:underline}
+@media(max-width:650px){.draftactions button{padding:8px 10px;font-size:12px}.enginechip{margin-left:0}.mouthDiagram .mouthArt svg{height:86px}}
+@media(prefers-reduced-motion:reduce){.recDot,.spinner{animation:none}}
