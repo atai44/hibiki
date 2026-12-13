@@ -1,4 +1,4 @@
-"""Check optional local phone inference on the bundled café lesson. Run from repo root."""
+"""Check optional local phone inference on the café test fixture. Run from repo root."""
 import io
 import json
 import os
@@ -13,7 +13,7 @@ from phone_feedback import DEFAULT_DIR, _load, _phones, _wave, phone_feedback
 
 
 def main():
-    root = ROOT / 'static/demo'
+    root = ROOT / 'tests/fixtures'
     lesson = json.loads((root / 'lesson.json').read_text())
     audio, sr = sf.read(root / 'lesson.wav', dtype='float32')
     clips = []

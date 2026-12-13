@@ -47,7 +47,8 @@ def capabilities():
     analysis = _has('numpy') and _has('scipy') and _has('soundfile')
     swift, praat = _has('swift_f0'), _has('parselmouth')
     ffmpeg = bool(shutil.which('ffmpeg')) or _has('imageio_ffmpeg')
-    asr = os.getenv('SHADOW_ASR_MODEL', '').strip()
+    import media_import
+    asr = media_import.asr_model_name()
     phones_on = os.environ.get('SHADOW_PHONE_MODEL') == '1'
     phone_dir = Path(os.environ.get('SHADOW_PHONE_DIR', str(
         Path.home() / '.cache' / 'japanese-phones' / 'f5fe07043bcb0b77a86faf72ac6d8fc1ae558f99')))
@@ -61,8 +62,7 @@ def capabilities():
         'upload': {'available': ffmpeg},
         'link': {'available': ffmpeg and _has('yt_dlp'),
                  'note': 'YouTube links only. YouTube may block this server; upload a file instead if it fails.'},
-        'transcription': {'available': bool(asr) and _has('faster_whisper'), 'model': asr or None,
-                          'configured': bool(asr)},
+        'transcription': {'available': bool(asr) and _has('faster_whisper'), 'model': asr or None},
         'phones': {'enabled': phones_on, 'available': phones_ready},
     }
 
@@ -99,21 +99,7 @@ IMPORTS = Imports()
 
 
 def render_index():
-    html = (ROOT / 'studio.template.html').read_text(encoding='utf-8')
-    lesson = (STATIC / 'demo' / 'lesson.json').read_text(encoding='utf-8')
-    demo = json.dumps(json.loads(lesson), ensure_ascii=False).replace('</', '<\\/')
-    swaps = {
-        '<style>/*__CSS__*/</style>': '<link rel="stylesheet" href="/static/studio.css"><link rel="stylesheet" href="/static/app.css"><link rel="icon" href="/static/favicon.svg">',
-        '__ART__': '/static/kissaten.svg',
-        '__DEMO__': demo,
-        '<script>/*__AUDIO__*/</script>': '<script src="/static/browser-audio.js"></script>',
-        '<script>/*__APP__*/</script>': '<script src="/static/icons.js"></script><script src="/static/mouth.js"></script><script src="/static/app.js"></script>',
-    }
-    for slot, value in swaps.items():
-        if slot not in html:
-            raise RuntimeError(f'Template slot missing: {slot}')
-        html = html.replace(slot, value)
-    return html.encode('utf-8')
+    return (STATIC / 'index.html').read_bytes()
 
 
 class ApiError(Exception):
@@ -224,7 +210,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        if path.startswith('/static/') and '..' not in path:
+        if path.startswith('/static/') and '..' not in path and not path.endswith('/'):
             return super().do_GET()
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -257,10 +243,11 @@ class Handler(SimpleHTTPRequestHandler):
     # ---- API -------------------------------------------------------------
     def _finish_import(self, token, dest, duration, title, kind):
         import media_import
-        rows = media_import.chunks(dest)
+        rows, note = media_import.segment(dest)
         IMPORTS.publish(token)
         return {'id': token, 'audio': f'/api/media/{token}.wav', 'duration': duration, 'title': title,
-                'kind': kind, 'chunks': rows, 'segmenter': 'whisper' if os.getenv('SHADOW_ASR_MODEL', '').strip() else 'pauses'}
+                'kind': kind, 'chunks': rows, 'note': note,
+                'segmenter': 'whisper' if any('words' in r for r in rows) else 'pauses'}
 
     def import_upload(self):
         if not capabilities()['upload']['available']:

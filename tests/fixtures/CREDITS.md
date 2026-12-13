@@ -1,0 +1,5 @@
+# Test fixture audio credits
+
+This six-sentence Japanese café recording is used only as a test fixture (it is not shipped in the app). `lesson.wav` is synthesized speech, not a recording of a human speaker. It was generated from the six Japanese sentences in `lesson.json` with [Open JTalk](https://open-jtalk.sourceforge.net/) and HTS Voice **Mei (normal)**. No external speech service is contacted during playback. The waveform was resampled, trimmed, peak-normalized, and joined with pauses. Clip times are seconds from the start of `lesson.wav`.
+
+HTS Voice “Mei”: Copyright © 2009–2013 Nagoya Institute of Technology, Department of Computer Science. Some rights reserved. [Original voice notice](https://github.com/hecomi/node-openjtalk/blob/master/voice/mei/COPYRIGHT.txt). [Voice file](https://github.com/hecomi/node-openjtalk/blob/master/voice/mei/mei_normal.htsvoice). The voice is licensed under [Creative Commons Attribution 3.0 Unported](https://creativecommons.org/licenses/by/3.0/). The bundled synthesized lesson recording is provided under the same license. The voice's authors do not endorse the lesson.

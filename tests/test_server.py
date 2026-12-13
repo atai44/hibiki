@@ -59,14 +59,11 @@ class ServerTest(unittest.TestCase):
         status, data = self.request('POST', path, body, {'Content-Type': ctype, **(headers or {})})
         return status, json.loads(data)
 
-    def test_index_fills_every_slot(self):
+    def test_index_is_served(self):
         status, body = self.request('GET', '/')
-        html = body.decode()
         self.assertEqual(status, 200)
-        for slot in ('__CSS__', '__ART__', '__DEMO__', '__AUDIO__', '__APP__'):
-            self.assertNotIn(slot, html)
-        demo = html.split('<script id="demoData" type="application/json">')[1].split('</script>')[0]
-        self.assertEqual(len(json.loads(demo)['chunks']), 6)
+        self.assertIn(b'id="upload"', body)
+        self.assertEqual(self.request('GET', '/static/recorder-worklet.js')[0], 200)
 
     def test_rejects_foreign_host_origin_and_traversal(self):
         self.assertEqual(self.request('GET', '/', headers={'Host': 'attacker.example'})[0], 403)

@@ -199,8 +199,8 @@ def _asr_model(name, device):
         from faster_whisper import WhisperModel
         return WhisperModel(name, device=device, compute_type='float16' if device == 'cuda' else 'int8',
                             cpu_threads=min(4, os.cpu_count() or 1))
-    except (ImportError, ValueError, OSError, RuntimeError) as exc:
-        raise MediaError('Japanese ASR could not load. Install faster-whisper and the selected model, or unset SHADOW_ASR_MODEL to split by pauses.') from exc
+    except Exception as exc:  # missing package, failed model download, bad model dir
+        raise MediaError('Japanese ASR could not load. Install faster-whisper and the selected model, or set SHADOW_ASR_MODEL=off to split by pauses.') from exc
 
 
 _asr_lock = threading.Lock()
@@ -216,26 +216,34 @@ def _asr_chunks(path, duration, name):
                 audio = np.frombuffer(source.readframes(source.getnframes()), dtype='<i2').astype('float32') / 32768.0
             segments, _ = model.transcribe(audio, language='ja', task='transcribe', beam_size=5,
                                            vad_filter=True, word_timestamps=True, condition_on_previous_text=False)
+            run = []                       # (text, start, end) of the phrase being built
+
+            def flush():
+                if run:
+                    text = ''.join(w[0] for w in run).strip()
+                    if text:
+                        rows.append({'start': run[0][1], 'end': run[-1][2], 'text': text,
+                                     'words': [{'text': w[0].strip(), 'start': round(w[1], 3), 'end': round(w[2], 3)}
+                                               for w in run if w[0].strip()]})
+                    run.clear()
+
             for seg in segments:
-                words = seg.words or [seg]
-                run, begin, finish = '', None, 0
-                for word in words:
+                for word in seg.words or [seg]:
                     text = getattr(word, 'word', None) or getattr(word, 'text', '')
-                    t0 = max(0., float(word.start), rows[-1]['end'] if rows else 0.)
+                    t0 = max(0., float(word.start), rows[-1]['end'] if rows else 0., run[-1][2] if run else 0.)
                     t1 = min(duration, float(word.end))
                     if not text.strip() or t1 <= t0:
                         continue
-                    if run and (t1-begin > 8 or t0-finish > 0.45):
-                        rows.append({'start': begin, 'end': finish, 'text': run.strip()})
-                        t0, run, begin = max(t0, finish), '', None
-                    begin = t0 if begin is None else begin
-                    run += text
-                    finish = t1
+                    if run and (t1 - run[0][1] > 8 or t0 - run[-1][2] > 0.45):
+                        flush()
+                    run.append((text, t0, t1))
                     if text.rstrip().endswith(('。', '！', '？', '!', '?')):
-                        rows.append({'start': begin, 'end': finish, 'text': run.strip()})
-                        run, begin = '', None
-                if run:
-                    rows.append({'start': begin, 'end': finish, 'text': run.strip()})
+                        flush()
+                flush()
+            # Small playback margins so phrase onsets and final morae aren't clipped.
+            for i, row in enumerate(rows):
+                row['start'] = round(max(rows[i-1]['end'] if i else 0., row['start'] - .12), 3)
+                row['end'] = round(min(rows[i+1]['start'] if i + 1 < len(rows) else duration, row['end'] + .15), 3)
         except (ValueError, RuntimeError, OSError) as exc:
             raise MediaError('Japanese transcription failed. Try a clearer clip or disable ASR for pause splitting.') from exc
     if not rows:
@@ -243,9 +251,24 @@ def _asr_chunks(path, duration, name):
     return rows
 
 
-def chunks(wav_path):
-    """Segment canonical WAV. SHADOW_ASR_MODEL enables Japanese ASR; otherwise use pauses."""
-    name = os.getenv('SHADOW_ASR_MODEL', '').strip()
+DEFAULT_ASR_MODEL = 'large-v3-turbo'
+
+
+def asr_model_name():
+    """SHADOW_ASR_MODEL names the Whisper model; '' or 'off' disables it.
+    Unset: use large-v3-turbo when faster-whisper is installed."""
+    name = os.environ.get('SHADOW_ASR_MODEL')
+    if name is None:
+        return DEFAULT_ASR_MODEL if importlib.util.find_spec('faster_whisper') else ''
+    name = name.strip()
+    return '' if name.lower() in {'', 'off', '0', 'none'} else name
+
+
+def segment(wav_path):
+    """Return (rows, note). Rows are {start, end, text[, words]} in seconds.
+    With Whisper, each row carries word timings. If the default model can't run,
+    fall back to pause splitting and explain why in note."""
+    name = asr_model_name()
     with wave.open(str(wav_path), 'rb') as wav:
         if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, RATE):
             raise MediaError('Convert the media with prepare_upload first.')
@@ -253,5 +276,16 @@ def chunks(wav_path):
         if not 0 < duration <= MAX_SECONDS:
             raise MediaError('Provide audio longer than zero and no longer than 10 minutes.')
         if not name:
-            return _silence_chunks(_windows(wav), duration)
-    return _asr_chunks(wav_path, duration, name)
+            return _silence_chunks(_windows(wav), duration), None
+    try:
+        return _asr_chunks(wav_path, duration, name), None
+    except MediaError as exc:
+        if 'SHADOW_ASR_MODEL' in os.environ:
+            raise
+        with wave.open(str(wav_path), 'rb') as wav:
+            return _silence_chunks(_windows(wav), duration), f'No transcript: {exc}'
+
+
+def chunks(wav_path):
+    """Segment canonical WAV (see segment)."""
+    return segment(wav_path)[0]

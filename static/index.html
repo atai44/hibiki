@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hibiki</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <b>Hibiki</b>
+  <nav><button id="studioNav" class="tab active">Practice</button><button id="libraryNav" class="tab">Saved takes (<span id="savedCount">0</span>)</button></nav>
+</header>
+<main>
+<div id="studio">
+  <section id="importBox">
+    <h2>Import audio</h2>
+    <p class="muted">Upload a recording of Japanese speech (audio or video, up to 10 minutes / 100 MB). It is split into phrases at pauses.</p>
+    <p><input type="file" id="upload" accept="audio/*,video/*"></p>
+    <form id="linkForm"><input id="url" type="url" placeholder="or paste a YouTube link" required> <button>Import link</button></form>
+    <p class="muted" id="linkNote"></p>
+    <p id="importStatus" role="status"></p>
+  </section>
+
+  <div id="practice" hidden>
+    <section>
+      <div class="row"><h2 id="sourceTitle"></h2><span class="muted" id="sourceMeta"></span><button id="importAgain" class="right">Import other audio</button></div>
+      <ol id="chunkList"></ol>
+    </section>
+
+    <section>
+      <div class="row"><span class="muted" id="position"></span><span class="right"><button id="prev">Previous</button> <button id="next">Next</button></span></div>
+      <p id="phrase"></p>
+      <canvas id="wave" aria-label="Phrase waveform"></canvas>
+      <div class="row"><button id="play">Play</button>
+        <label>Speed <select id="speed"><option value="0.75">0.75×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option></select></label>
+        <span class="muted" id="clock"></span></div>
+      <div class="row">
+        <label><input type="radio" name="mode" value="along" checked> Shadow along (reference plays; use headphones)</label>
+        <label><input type="radio" name="mode" value="solo"> Solo</label>
+      </div>
+      <div class="row"><button id="record" class="primary">Record</button></div>
+      <div id="draft"></div>
+    </section>
+
+    <section>
+      <nav class="tabs"><button class="tab active" data-tab="pitch">Pitch</button><button class="tab" data-tab="sound">Spectrogram</button><button class="tab" data-tab="mouth">Mouth shapes</button></nav>
+      <div id="labContent"></div>
+    </section>
+  </div>
+</div>
+<section id="library" hidden></section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script src="/static/browser-audio.js"></script>
+<script src="/static/mouth.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

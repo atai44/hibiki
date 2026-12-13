@@ -39,6 +39,32 @@ class ImportTests(unittest.TestCase):
         self.assertLess(rows[0]['end'], rows[1]['start'])
         self.assertLessEqual(rows[1]['end'], 1.6)
 
+    def test_whisper_rows_keep_word_timings(self):
+        from types import SimpleNamespace as W
+        clip(self.src, spans=((3.0, True),))
+        mi.prepare_upload(self.src, self.dest)
+        words = [W(word='ホット', start=.2, end=.5), W(word='コーヒー', start=.5, end=.9), W(word='を', start=.9, end=1.0),
+                 W(word='ください。', start=1.0, end=1.5), W(word='はい。', start=2.2, end=2.5)]
+        model = W(transcribe=lambda *a, **k: ([W(words=words)], None))
+        with patch.dict('os.environ', SHADOW_ASR_MODEL='fake'), patch.object(mi, '_asr_model', return_value=model):
+            rows, note = mi.segment(self.dest)
+        self.assertIsNone(note)
+        self.assertEqual([r['text'] for r in rows], ['ホットコーヒーをください。', 'はい。'])
+        self.assertEqual([w['text'] for w in rows[0]['words']], ['ホット', 'コーヒー', 'を', 'ください。'])
+        self.assertEqual(rows[0]['words'][1]['start'], .5)
+        self.assertLessEqual(rows[0]['end'], rows[1]['start'])
+        self.assertLess(rows[0]['start'], .2)   # playback margin before the first word
+
+    def test_default_whisper_failure_falls_back_to_pauses(self):
+        clip(self.src)
+        mi.prepare_upload(self.src, self.dest)
+        env = {k: v for k, v in __import__('os').environ.items() if k != 'SHADOW_ASR_MODEL'}
+        with patch.dict('os.environ', env, clear=True), patch.object(mi, 'asr_model_name', return_value='large-v3-turbo'), \
+                patch.object(mi, '_asr_model', side_effect=mi.MediaError('Japanese ASR could not load.')):
+            rows, note = mi.segment(self.dest)
+        self.assertEqual(len(rows), 2)
+        self.assertIn('No transcript', note)
+
     def test_invalid_preserves_existing_output(self):
         self.src.write_bytes(b'unknown')
         self.dest.write_bytes(b'existing')

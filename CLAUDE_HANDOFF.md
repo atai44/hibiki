@@ -1,6 +1,6 @@
 # Hibiki: handoff to Claude
 
-**Status (updated):** steps 1–5 below are implemented. `python server.py` serves the studio at http://localhost:8765; see `README.md`. Acceptance checks are in `tests/test_server.py` and `tests/e2e-studio.cjs`. Not yet verified: a real (non-fake) microphone, Safari/Firefox, a successful YouTube download (the build sandbox blocks YouTube), Whisper transcription and the phone model with real weights.
+**Status (updated):** see `README.md`. The app now starts with an upload only. There is no sample lesson; the café audio is a test fixture in `tests/fixtures`. The UI is a minimal single page. Recording uses an AudioWorklet that captures raw samples as WAV, after a 3-second countdown. Whisper word timings drive karaoke highlighting. Steps 1–2 below describe the original plan.
 
 _Original status: working speech-processing components and starter lesson; unfinished website. No GPU is required._
 
